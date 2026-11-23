@@ -54,12 +54,14 @@ class CandidateView
          * Show candidate words.
          * @param words List of candidate words
          * @param shouldCapitalize Whether to capitalize first letter
+         * @param typed The word as typed, shown first exactly as is (never capitalized)
          */
         fun showCandidates(
             words: List<String>,
             shouldCapitalize: Boolean = false,
+            typed: String? = null,
         ) {
-            adapter.updateCandidates(words, shouldCapitalize)
+            adapter.updateCandidates(words, shouldCapitalize, typed)
         }
 
         /**
@@ -89,6 +91,7 @@ class CandidateView
         private inner class CandidateAdapter : RecyclerView.Adapter<CandidateViewHolder>() {
             private var candidates: List<String> = emptyList()
             private var capitalize: Boolean = false
+            private var typed: String? = null // shown first, as is
             private var clickListener: ((String, String) -> Unit)? = null
             private var clipLabel: String? = null
             private var clipClick: (() -> Unit)? = null
@@ -108,11 +111,21 @@ class CandidateView
             fun updateCandidates(
                 words: List<String>,
                 shouldCapitalize: Boolean,
+                typedWord: String?,
             ) {
-                candidates = words
                 capitalize = shouldCapitalize
+                typed = typedWord
+                // The typed word first; a prediction that would show the same is left out
+                candidates =
+                    if (typedWord == null) {
+                        words
+                    } else {
+                        listOf(typedWord) + words.filter { displayed(it) != typedWord }
+                    }
                 notifyDataSetChanged()
             }
+
+            private fun displayed(word: String) = if (capitalize) word.replaceFirstChar { it.uppercase() } else word
 
             fun setClickListener(listener: (String, String) -> Unit) {
                 clickListener = listener
@@ -150,12 +163,7 @@ class CandidateView
                     return
                 }
                 val originalWord = candidates[position]
-                val displayWord =
-                    if (capitalize) {
-                        originalWord.replaceFirstChar { it.uppercase() }
-                    } else {
-                        originalWord
-                    }
+                val displayWord = if (position == 0 && typed != null) originalWord else displayed(originalWord)
                 holder.bind(displayWord, originalWord, clickListener)
             }
 

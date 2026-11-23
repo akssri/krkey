@@ -1613,15 +1613,23 @@ class KrKeyIME : InputMethodService() {
         }
     }
 
+    // While pecking, the word as typed is always the first choice (picking it keeps it and adds
+    // the automatic space); predictions follow from the second character on
     private fun updatePeckedCandidates() {
-        if (keyboardState.mode.isSymbol() || keyboardState.mode.isNumeric() || currentPeckedWord.length < 2 || isPasswordField) {
+        if (keyboardState.mode.isSymbol() || keyboardState.mode.isNumeric() || currentPeckedWord.isEmpty() || isPasswordField) {
             candidateView?.showCandidates(emptyList())
             return
         }
-        predictionManager.ensurePredictor(keyboardState.mode.isLatin(), keyboardState.script, userDict.getLearnedWords())
-        val matches = predictionManager.getPrefixMatches(currentPeckedWord.toString())
+        val typed = currentPeckedWord.toString()
+        val matches =
+            if (typed.length >= 2) {
+                predictionManager.ensurePredictor(keyboardState.mode.isLatin(), keyboardState.script, userDict.getLearnedWords())
+                predictionManager.getPrefixMatches(typed)
+            } else {
+                emptyList()
+            }
         val firstChar = currentPeckedWord.firstOrNull()
-        candidateView?.showCandidates(matches, (firstChar != null && firstChar.isUpperCase()) || isSentenceStart())
+        candidateView?.showCandidates(matches, (firstChar != null && firstChar.isUpperCase()) || isSentenceStart(), typed)
     }
 
     /**
