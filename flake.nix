@@ -43,7 +43,7 @@
           buildInputs = with pkgs; [
             jdk21
             android-composition
-            adb-sync
+            better-adb-sync
             scrcpy
             toolsPkgs.perfetto.tools # trace_processor_shell, traceconv
           ];
