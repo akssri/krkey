@@ -88,6 +88,7 @@ class KrKeyIME : InputMethodService() {
     private val currentPeckedWord = StringBuilder()
     private var lastGestureWord: String? = null
     private var lastGestureHadSpace: Boolean = false
+    private var peckedWordHadSpace = false // the pecked word got an automatic (phantom) space
     private var expectedSelStart: Int = -1
 
     // Swipes made while the predictor was still building (after a cold start), decoded when it is
@@ -971,6 +972,7 @@ class KrKeyIME : InputMethodService() {
             if (currentPeckedWord.isEmpty() && expectedSelStart == -1) {
                 expectedSelStart = (ic.getTextBeforeCursor(10000, 0)?.length ?: 0) + space.length
             }
+            if (currentPeckedWord.isEmpty()) peckedWordHadSpace = space.isNotEmpty()
             currentPeckedWord.append(text)
             commit(space + text)
             expectedSelStart += text.length
@@ -1702,12 +1704,14 @@ class KrKeyIME : InputMethodService() {
             collapseActiveExpansion()
         }
         if (lastGestureWord != null) {
-            // Only the word: the space before it stays, so a retyped word does not stick to the
-            // previous one (as AOSP/FUTO); a second backspace removes the space
-            DebugLog.d { "backspace: swiped word (space before it kept: $lastGestureHadSpace)" }
-            deleteBefore(lastGestureWord!!)
+            // The word and its automatic space go together (no space left dangling); the space
+            // becomes a phantom one again, so a retyped word does not stick to the previous one
+            val hadSpace = lastGestureHadSpace
+            DebugLog.d { "backspace: swiped word (with its automatic space: $hadSpace)" }
+            deleteBefore((if (hadSpace) " " else "") + lastGestureWord!!)
             swipeLogger.finish("rejected", null)
             resetInputState()
+            if (hadSpace) setSpaceState(SpaceState.PHANTOM)
             updateUI()
             return
         }
@@ -1719,6 +1723,13 @@ class KrKeyIME : InputMethodService() {
             if (currentPeckedWord.isEmpty()) {
                 candidateView?.showCandidates(emptyList())
                 expectedSelStart = -1
+                // Its automatic space goes too, and becomes a phantom one again (as for a swipe)
+                val before = textBefore(1)
+                if (peckedWordHadSpace && isSpace(before?.lastOrNull())) {
+                    deleteBefore(before!!)
+                    peckedWordHadSpace = false
+                    setSpaceState(SpaceState.PHANTOM)
+                }
             } else {
                 if (expectedSelStart != -1) expectedSelStart -= len
                 updatePeckedCandidates()
@@ -1810,6 +1821,7 @@ class KrKeyIME : InputMethodService() {
         currentPeckedWord.setLength(0)
         lastGestureWord = null
         lastGestureHadSpace = false
+        peckedWordHadSpace = false
         expectedSelStart = -1
         resetSpaceState()
         swipeLogger.discard() // outcome unknown (e.g. cursor moved away)
