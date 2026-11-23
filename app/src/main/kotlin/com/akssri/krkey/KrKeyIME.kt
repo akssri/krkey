@@ -134,12 +134,11 @@ class KrKeyIME : InputMethodService() {
     private var collapsePending = false // a collapse failed (text unreadable) and is retried
     private var expansionTargetSel = -1 // where the drag left the cursor, for a pending expansion
 
-    // Automatic spacing around swiped/picked words and punctuation:
-    //   PHANTOM: a space not yet inserted; the next letter/digit/opening bracket gets it first.
-    //   ANTIPHANTOM: an inserted automatic space; a space tap is swallowed, sentence punctuation
-    //   moves in front of it, enter strips it.
-    // Any other input, or the cursor leaving spaceStateAnchor, resets to NONE.
-    private enum class SpaceState { NONE, PHANTOM, ANTIPHANTOM }
+    // Automatic spacing after swiped/picked words and sentence punctuation is never inserted
+    // ahead of time (no dangling space): PHANTOM means the next letter, digit, opening bracket or
+    // swipe gets a space in front of it. Any other input, or the cursor leaving
+    // spaceStateAnchor, resets to NONE.
+    private enum class SpaceState { NONE, PHANTOM }
 
     private var spaceState = SpaceState.NONE
     private var spaceStateAnchor = -1
@@ -454,11 +453,9 @@ class KrKeyIME : InputMethodService() {
     private fun onSpaceTap() {
         collapseActiveExpansion()
         cancelExpansionSchedule()
-        // A space right after an automatic one is swallowed
-        val swallow = hasAntiphantomSpace()
-        DebugLog.d { if (swallow) "space: swallowed (automatic space already there)" else "space: inserted (state=$spaceState)" }
+        DebugLog.d { "space: inserted (state=$spaceState)" }
         commitCurrentInput()
-        if (!swallow) commit(" ")
+        commit(" ")
         updateUI()
     }
 
@@ -813,7 +810,6 @@ class KrKeyIME : InputMethodService() {
     private fun onEnter() {
         collapseActiveExpansion()
         cancelExpansionSchedule()
-        if (hasAntiphantomSpace()) removeTrailingSpace()
         commitCurrentInput()
         currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
@@ -947,14 +943,14 @@ class KrKeyIME : InputMethodService() {
     private fun onKeyInput(text: String) {
         cancelExpansionSchedule()
         if (activeExpansion != null && !cursorInExpansion()) collapseActiveExpansion()
-        val prevSpaceState = if (spaceState == SpaceState.ANTIPHANTOM && !hasAntiphantomSpace()) SpaceState.NONE else spaceState
+        val prevSpaceState = spaceState
         resetSpaceState()
         if (lastGestureWord != null) commitCurrentInput()
 
         val cp = if (text.isEmpty()) -1 else text.codePointAt(0)
         if (text.length == Character.charCount(cp) && cp in FOLLOWED_BY_SPACE) {
             if (currentPeckedWord.isNotEmpty()) commitCurrentInput()
-            commitPunctuation(text, cp, prevSpaceState)
+            commitPunctuation(text, cp)
             updateUI()
             return
         }
@@ -1646,7 +1642,7 @@ class KrKeyIME : InputMethodService() {
             val out = if (shouldCaps) word.replaceFirstChar { it.uppercase() } else word
 
             val ic = currentInputConnection ?: return true
-            val space = if (afterSwipedWord || needsPrecedingSpace()) " " else ""
+            val space = if (afterSwipedWord || spaceState == SpaceState.PHANTOM || needsPrecedingSpace()) " " else ""
             lastGestureHadSpace = space.isNotEmpty()
             commit(space + out)
 
@@ -1831,15 +1827,10 @@ class KrKeyIME : InputMethodService() {
 
     private fun setSpaceState(state: SpaceState) {
         DebugLog.d { "spaceState $spaceState -> $state" }
-        // Inserted spaces depend on the field type; a phantom space only mirrors what the
-        // swipe itself does (needsPrecedingSpace), so it applies in any field
-        spaceState = if (state == SpaceState.ANTIPHANTOM && !autoSpaceAllowed) SpaceState.NONE else state
+        spaceState = state
         spaceStateAnchor = -1
         spaceStateSetAt = SystemClock.uptimeMillis()
     }
-
-    // The automatic space is only acted on if it is still right before the cursor
-    private fun hasAntiphantomSpace(): Boolean = spaceState == SpaceState.ANTIPHANTOM && isSpace(textBefore(1)?.lastOrNull())
 
     // A space as editors report it: web editors (Firefox, WebViews) store a trailing space as a
     // no-break space U+00A0, which Java's Character.isWhitespace does not count. Not a newline.
@@ -1851,35 +1842,16 @@ class KrKeyIME : InputMethodService() {
         spaceStateAnchor = -1
     }
 
-    private fun removeTrailingSpace() {
-        val last = textBefore(1)
-        if (isSpace(last?.lastOrNull())) deleteBefore(last!!.takeLast(1))
-    }
-
-    // Commits sentence punctuation, moving it in front of an automatic space and following it
-    // with one: "word |" + "." -> "word. |"
+    // Commits sentence punctuation as typed (a space the user typed before it stays). The space
+    // after it is a phantom one, inserted only when the next word starts ("word." + "g" ->
+    // "word. g"), so no space is left dangling at the end
     private fun commitPunctuation(
         text: String,
         cp: Int,
-        prevState: SpaceState,
     ) {
-        val ic = currentInputConnection ?: return
-        val isOptionallySpaced = cp == ':'.code || cp == ';'.code
         var before = textBefore(64) ?: ""
-
-        // Sentence punctuation goes in front of the space after a word, whether we inserted it or the
-        // user did ("word |" + "." -> "word. |"), as FUTO does; never for ";" / ":"
-        val endsWithSpace = isSpace(before.lastOrNull())
-        val spaceAfterWord = before.length >= 2 && endsWithSpace && !before[before.length - 2].isWhitespace()
-        val swapSpace =
-            !isOptionallySpaced && endsWithSpace &&
-                (prevState == SpaceState.ANTIPHANTOM || (autoSpaceAllowed && spaceAfterWord))
+        val ic = currentInputConnection ?: return
         ic.beginBatchEdit()
-        if (swapSpace) {
-            DebugLog.d { "punctuation: moved in front of the space (state=$prevState)" }
-            deleteBefore(before.takeLast(1))
-            before = before.dropLast(1)
-        }
         // Keep "e.g." and "i.e." together instead of "e. g."
         if (cp == '.'.code && ABBREVIATION_SPLIT.containsMatchIn(before)) {
             val joined = before.takeLast(4).replace(" ", "")
@@ -1888,20 +1860,12 @@ class KrKeyIME : InputMethodService() {
             before = before.dropLast(4) + joined
         }
         commit(text)
-
-        val last = before.lastOrNull()
-        val next = ic.getTextAfterCursor(1, 0)?.firstOrNull()
-        val followWithSpace =
-            autoSpaceAllowed && last != null && !last.isWhitespace() && !last.isDigit() &&
-                !looksLikeUrl(before + text) &&
-                (next == null || isSpace(next) || next.code !in FOLLOWED_BY_SPACE)
-        if (followWithSpace) {
-            // An existing space after the cursor is re-inserted so the cursor ends up after it
-            if (isSpace(next)) ic.deleteSurroundingText(0, 1)
-            commit(" ")
-            setSpaceState(SpaceState.ANTIPHANTOM)
-        }
         ic.endBatchEdit()
+        val last = before.lastOrNull()
+        // Not after a digit (3.5, 1,000), a space, in URLs, or in URL/email/password/number fields
+        if (autoSpaceAllowed && last != null && !last.isWhitespace() && !last.isDigit() && !looksLikeUrl(before + text)) {
+            setSpaceState(SpaceState.PHANTOM)
+        }
     }
 
     private fun looksLikeUrl(text: String): Boolean {
@@ -1964,21 +1928,15 @@ class KrKeyIME : InputMethodService() {
             val deleteLen = deleted.length
 
             val space = if (needsPrecedingSpace(deleteLen)) " " else ""
-            val before = textBefore(64) ?: ""
-            val next = ic.getTextAfterCursor(1, 0)?.firstOrNull()
-            // A picked word is followed by a space right away, unless punctuation already follows
-            val trailingSpace = autoSpaceAllowed && !looksLikeUrl(before) && (next == null || isSpace(next) || next.code !in FOLLOWED_BY_SPACE)
-
             ic.beginBatchEdit()
             if (deleteLen > 0) deleteBefore(deleted)
-            if (trailingSpace && isSpace(next)) ic.deleteSurroundingText(0, 1)
-            commit(space + displayWord + (if (trailingSpace) " " else ""))
+            commit(space + displayWord)
             ic.endBatchEdit()
 
             if (learningAllowed) userDict.learnWord(originalWord)
             if (lastGestureWord != null) swipeLogger.finish("picked", originalWord)
             resetInputState()
-            setSpaceState(if (trailingSpace) SpaceState.ANTIPHANTOM else SpaceState.PHANTOM)
+            setSpaceState(SpaceState.PHANTOM)
             updateUI()
         }
     }
@@ -1989,7 +1947,9 @@ class KrKeyIME : InputMethodService() {
         val last = text[text.length - 1 - skipCount]
         if (learningAllowed) DebugLog.d { "needsPrecedingSpace: char before is U+%04X".format(last.code) }
         if (last.isWhitespace()) return false // Kotlin's isWhitespace includes U+00A0
-        return last != '.' && last != '?' && last != '!' && last != '।' && last != '॥'
+        // Sentence punctuation is not followed by an inserted space any more (phantom spaces only),
+        // so a predicted word after it gets one too
+        return last.code !in OPENING_BRACKETS
     }
 
     // Flick up on the space bar in an Indic layer (in Latin it is just a space)
