@@ -42,6 +42,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Space
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.akssri.krkey.location.KeyLocator
 import com.akssri.krkey.prediction.PredictionManager
 import com.akssri.krkey.state.InputMode
@@ -374,6 +376,16 @@ class KrKeyIME : InputMethodService() {
 
         currentLayoutGrid = null // Force the grid to be shown (and built) for this input view
         updateUI()
+
+        // Targeting SDK 35+, the IME window is drawn edge to edge, behind the navigation bar (its
+        // buttons showed over the bottom row on a Samsung with 3-button navigation): keep the keys
+        // clear of it, with the keyboard's background showing under the bar
+        val basePadding = layout.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(layout) { v, insets ->
+            val bar = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            v.setPadding(basePadding + bar.left, basePadding, basePadding + bar.right, basePadding + bar.bottom)
+            insets
+        }
 
         return FrameLayout(themedContext).apply {
             addView(layout, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
