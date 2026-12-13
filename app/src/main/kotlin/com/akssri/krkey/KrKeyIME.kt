@@ -61,6 +61,7 @@ class KrKeyIME : InputMethodService() {
         private const val ZWNJ = "\u200C" // zero-width non-joiner
         private const val CLUSTER_EXPANSION_DELAY_MS = 400L
         private const val EXPANSION_SETTLE_MS = 300L
+        private const val EXPANSION_RETRY_SLACK_MS = 50L // an expansion after a collapse waits for it to settle, plus this
         private const val MAX_COLLAPSE_RETRIES = 3
 
         // "e. g" / "i. e" left by auto-spacing, about to be closed with "."
@@ -607,10 +608,16 @@ class KrKeyIME : InputMethodService() {
         val ic = currentInputConnection ?: return
         // Only where the drag left the cursor: it may have been moved since (tap, app)
         if (target < 0 || cursorPos() != target) return
-        // One expansion at a time: a second one would lose track of the first one's ZWNJs
+        // One expansion at a time: a second one would lose track of the first one's ZWNJs. The new
+        // one waits until the collapse has settled: expanding right after it threw the cursor to
+        // the end of the text (WhatsApp), so it is tried again then, if the cursor is still there
         if (activeExpansion != null) {
             collapseActiveExpansion()
-            if (activeExpansion != null) return
+            if (activeExpansion == null) {
+                expansionTargetSel = cursorPos()
+                expansionHandler.postDelayed(expandRunnable, EXPANSION_SETTLE_MS + EXPANSION_RETRY_SLACK_MS)
+            }
+            return
         }
         val curSel = cursorPos()
         val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: ""
@@ -1517,6 +1524,9 @@ class KrKeyIME : InputMethodService() {
         // Late updates for our own expansion edits can report old positions: shortly after one,
         // keep our tracked cursor and check the latest report once the edits have settled
         val expansionSettling = now - expansionEditAt < EXPANSION_SETTLE_MS
+        if (activeExpansion != null || expansionSettling) {
+            DebugLog.d { "selection update $oldSelStart..$oldSelEnd -> $newSelStart..$newSelEnd (tracked $lastSelStart, settling $expansionSettling)" }
+        }
         if (expansionSettling) {
             expansionHandler.removeCallbacks(expansionRecheck)
             expansionHandler.postDelayed(expansionRecheck, expansionEditAt + EXPANSION_SETTLE_MS - now)
