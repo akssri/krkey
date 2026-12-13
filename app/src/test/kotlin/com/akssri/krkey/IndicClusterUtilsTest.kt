@@ -131,4 +131,23 @@ class IndicClusterUtilsTest {
         assertEquals(1, IndicClusterUtils.getBackspaceLength("abc", deva))
         assertEquals(0, IndicClusterUtils.getBackspaceLength("", deva))
     }
+
+    @Test
+    fun testIsInsideWord() {
+        // A same-script character after the cursor: inside a word
+        assertTrue(IndicClusterUtils.isInsideWord("इन्द्र", "स्य"))
+        assertTrue(IndicClusterUtils.isInsideWord("इन्द्र", "ि"))
+        // Joiners are skipped (cursor after an expansion's ZWNJ, or before one)
+        assertTrue(IndicClusterUtils.isInsideWord("स्\u200C", "य"))
+        assertTrue(IndicClusterUtils.isInsideWord("स्", "\u200Cय"))
+        // End of a word: nothing, a space, punctuation, digits or another script after it
+        assertFalse(IndicClusterUtils.isInsideWord("इन्द्र", ""))
+        assertFalse(IndicClusterUtils.isInsideWord("इन्द्र", " गृहे"))
+        assertFalse(IndicClusterUtils.isInsideWord("इन्द्र", "।"))
+        assertFalse(IndicClusterUtils.isInsideWord("इन्द्र", "abc"))
+        assertFalse(IndicClusterUtils.isInsideWord("इन्द्र", "ಕ"))
+        assertFalse(IndicClusterUtils.isInsideWord("", "क"))
+        // Latin inside a word (where backspace deletes one character anyway)
+        assertTrue(IndicClusterUtils.isInsideWord("ab", "c"))
+    }
 }

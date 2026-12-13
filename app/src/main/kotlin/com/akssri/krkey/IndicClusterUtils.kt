@@ -308,4 +308,40 @@ object IndicClusterUtils {
         if (isCombining(lastCp) && !isVirama(lastCp, scriptData) && !isNukta(lastCp, scriptData)) return lastLen
         return maxOf(getTrailingAkshara(textBefore, scriptData).length, lastLen)
     }
+
+    /**
+     * Whether the cursor is inside a word: the first character of [textAfter] is in the same
+     * script as the last one of [textBefore] (joiners such as ZWNJ skipped on both sides).
+     * Backspace deletes by syllable only inside a word; at its end (space, punctuation, other
+     * script or nothing after the cursor) it deletes one character at a time.
+     */
+    fun isInsideWord(
+        textBefore: CharSequence,
+        textAfter: CharSequence,
+    ): Boolean {
+        var i = textBefore.length
+        var last = -1
+        while (i > 0) {
+            val cp = Character.codePointBefore(textBefore, i)
+            i -= Character.charCount(cp)
+            if (!isZwnj(cp) && !isZwj(cp)) {
+                last = cp
+                break
+            }
+        }
+        var j = 0
+        var first = -1
+        while (j < textAfter.length) {
+            val cp = Character.codePointAt(textAfter, j)
+            j += Character.charCount(cp)
+            if (!isZwnj(cp) && !isZwj(cp)) {
+                first = cp
+                break
+            }
+        }
+        if (last == -1 || first == -1) return false
+        val script = Character.UnicodeScript.of(last)
+        if (script == Character.UnicodeScript.COMMON || script == Character.UnicodeScript.INHERITED) return false
+        return Character.UnicodeScript.of(first) == script
+    }
 }

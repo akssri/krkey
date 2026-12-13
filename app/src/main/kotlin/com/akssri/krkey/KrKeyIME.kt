@@ -1748,8 +1748,7 @@ class KrKeyIME : InputMethodService() {
             if (cursorInExpansion()) {
                 val exp = activeExpansion!!
                 val text = textBefore(32) ?: ""
-                val scriptData = ScriptManager.getScriptData(keyboardState.script)
-                val len = IndicClusterUtils.getBackspaceLength(text, scriptData)
+                val len = backspaceLength(text)
                 if (len <= cursorPos() - exp.startOffset && text.isNotEmpty()) {
                     DebugLog.d { "backspace in expansion: $len chars" }
                     deleteBefore(text.takeLast(len))
@@ -1819,13 +1818,18 @@ class KrKeyIME : InputMethodService() {
         updateUI()
     }
 
-    // What backspace deletes from the end of `text` (IndicClusterUtils.getBackspaceLength): a
-    // vowel sign or mark, else the whole consonant or conjunct. Only one code point where the
-    // editor hides its text or takes raw keys, since there the text we know may be stale and
-    // each code point is a separate key event
+    // What backspace deletes from the end of `text` (the text before the cursor). Inside a word
+    // (a same-script character after the cursor) a syllable (IndicClusterUtils.getBackspaceLength):
+    // a vowel sign or mark, else the whole consonant or conjunct. At the end of a word one code
+    // point, so a word being typed is corrected character by character. Also only one code point
+    // where the editor hides its text or takes raw keys, since there the text we know may be
+    // stale and each code point is a separate key event
     private fun backspaceLength(text: String): Int {
         if (text.isEmpty()) return 0
-        if (isTypeNullField || editorHidesText) return Character.charCount(text.codePointBefore(text.length))
+        val after = currentInputConnection?.getTextAfterCursor(4, 0) ?: ""
+        if (isTypeNullField || editorHidesText || !IndicClusterUtils.isInsideWord(text, after)) {
+            return Character.charCount(text.codePointBefore(text.length))
+        }
         return IndicClusterUtils.getBackspaceLength(text, ScriptManager.getScriptData(keyboardState.script))
     }
 
