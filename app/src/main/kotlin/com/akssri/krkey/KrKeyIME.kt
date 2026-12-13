@@ -531,7 +531,7 @@ class KrKeyIME : InputMethodService() {
                 ic.setSelection(curSel, curSel)
                 lastSelStart = curSel
                 expansionEditAt = SystemClock.uptimeMillis()
-                snapBeforeZwnj()
+                restAfterZwnj()
             }
         } else {
             // Moving RIGHT
@@ -559,7 +559,7 @@ class KrKeyIME : InputMethodService() {
                 ic.setSelection(curSel, curSel)
                 lastSelStart = curSel
                 expansionEditAt = SystemClock.uptimeMillis()
-                snapBeforeZwnj()
+                restAfterZwnj()
             }
         }
         state.lastSpaceDragX += steps * step
@@ -771,28 +771,46 @@ class KrKeyIME : InputMethodService() {
     }
 
     // Collapses when the cursor has left the expansion, text is selected or a collapse is pending,
-    // else keeps the cursor before a separating ZWNJ (e.g. after a tap inside it)
+    // else keeps the cursor after a separating ZWNJ (e.g. after a tap inside it)
     private fun checkExpansion() {
         val exp = activeExpansion ?: return
         val cur = lastSelStart
         if (collapsePending || cur == -1 || cur < exp.startOffset || cur > exp.endOffset) {
             collapseActiveExpansion()
         } else {
-            snapBeforeZwnj()
+            restAfterZwnj()
         }
     }
 
-    // Inside an expansion the cursor rests before a separating ZWNJ, never right after one, so
-    // typed text joins the part on its left and the ZWNJ keeps the part on its right apart
-    private fun snapBeforeZwnj() {
+    // Inside an expansion the cursor rests after a separating ZWNJ, never right before one: the
+    // ZWNJ is part of the half-form's grapheme, and editors draw the caret only at grapheme
+    // boundaries (before it, the caret shows at the half-form's start). Typed text still goes in
+    // before it (stepBeforeZwnj), joining the part on its left
+    private fun restAfterZwnj() {
         val exp = activeExpansion ?: return
         val cur = lastSelStart
-        if (cur <= exp.startOffset || cur >= exp.endOffset) return
-        if (cur - 1 !in exp.inserted) return
+        if (cur < exp.startOffset || cur >= exp.endOffset) return
+        if (cur !in exp.inserted) return
         val ic = currentInputConnection ?: return
-        ic.setSelection(cur - 1, cur - 1)
-        lastSelStart = cur - 1
+        ic.setSelection(cur + 1, cur + 1)
+        lastSelStart = cur + 1
         expansionEditAt = SystemClock.uptimeMillis()
+    }
+
+    // Moves the cursor from after one of our ZWNJs to before it, where typed text belongs
+    private fun stepBeforeZwnj() {
+        val exp = activeExpansion ?: return
+        if (!cursorInExpansion() || lastSelStart - 1 !in exp.inserted) return
+        val ic = currentInputConnection ?: return
+        lastSelStart -= 1
+        ic.setSelection(lastSelStart, lastSelStart)
+        expansionEditAt = SystemClock.uptimeMillis()
+    }
+
+    // Whether the cursor rests right after one of our ZWNJs (the text before it ends with one)
+    private fun afterOurZwnj(): Boolean {
+        val exp = activeExpansion ?: return false
+        return cursorInExpansion() && lastSelStart - 1 in exp.inserted
     }
 
     // Whether the cursor is inside the expansion, where typing and backspace keep it expanded
@@ -956,6 +974,13 @@ class KrKeyIME : InputMethodService() {
     private fun onKeyInput(text: String) {
         cancelExpansionSchedule()
         if (activeExpansion != null && !cursorInExpansion()) collapseActiveExpansion()
+        // Inside an expansion, typed text goes in before the ZWNJ the cursor rests after
+        stepBeforeZwnj()
+        typeKey(text)
+        restAfterZwnj()
+    }
+
+    private fun typeKey(text: String) {
         val prevSpaceState = spaceState
         resetSpaceState()
         if (lastGestureWord != null) commitCurrentInput()
@@ -1009,10 +1034,8 @@ class KrKeyIME : InputMethodService() {
         val c = lastSelStart
         if (c == -1) return
         commit(IndicClusterUtils.ZWNJ)
-        // Ours, so collapse removes it; the cursor rests before it
+        // Ours, so collapse removes it; the cursor rests after it
         activeExpansion?.inserted?.add(c)
-        currentInputConnection?.setSelection(c, c)
-        lastSelStart = c
     }
 
     private fun updateUI() {
@@ -1472,7 +1495,10 @@ class KrKeyIME : InputMethodService() {
         // last consonant). 32 UTF-16 units cover the longest one even in non-BMP scripts (2 units
         // per character): 4 consonants each with a nukta, and 3 viramas
         val scriptData = ScriptManager.getScriptData(keyboardState.script)
-        keyboardState = keyboardState.withBaseChar(scriptData.keyBase(textBefore(32) ?: ""))
+        // Right after one of our ZWNJs, keys act as if before it (where typed text goes)
+        val before = textBefore(32) ?: ""
+        val base = if (afterOurZwnj()) before.removeSuffix(IndicClusterUtils.ZWNJ) else before
+        keyboardState = keyboardState.withBaseChar(scriptData.keyBase(base))
     }
 
     override fun onUpdateSelection(
